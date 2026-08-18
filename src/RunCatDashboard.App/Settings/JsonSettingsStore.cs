@@ -88,6 +88,11 @@ internal sealed class JsonSettingsStore : ISettingsStore
             string json = await _fileSystem.ReadAllTextAsync(_settingsPath, cancellationToken)
                 .ConfigureAwait(false);
             using JsonDocument document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind is not JsonValueKind.Object)
+            {
+                throw new JsonException("Settings root must be a JSON object.");
+            }
+
             int version = document.RootElement.TryGetProperty("version", out JsonElement element) &&
                 element.TryGetInt32(out int parsedVersion)
                     ? parsedVersion

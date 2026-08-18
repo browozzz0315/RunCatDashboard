@@ -489,6 +489,25 @@ public sealed class JsonSettingsStoreTests : IDisposable
         Assert.Single(Directory.EnumerateFiles(_directory, $"{backupPrefix}*.json"));
     }
 
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("null")]
+    [InlineData("\"settings\"")]
+    [InlineData("42")]
+    public async Task ValidJsonWithNonObjectRoot_IsBackedUpAndUsesDefaults(string json)
+    {
+        Directory.CreateDirectory(_directory);
+        string settingsPath = Path.Combine(_directory, "settings.json");
+        await File.WriteAllTextAsync(settingsPath, json);
+
+        SettingsLoadResult result = await CreateStore().LoadAsync();
+
+        Assert.Equal(AppSettings.Defaults, result.Settings);
+        Assert.NotNull(result.Diagnostic);
+        Assert.False(File.Exists(settingsPath));
+        Assert.Single(Directory.EnumerateFiles(_directory, "settings.corrupt-*.json"));
+    }
+
     [Fact]
     public async Task InvalidBackups_ArePrunedToNewestThreeCombined()
     {
