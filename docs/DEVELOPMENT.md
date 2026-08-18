@@ -21,6 +21,17 @@ dotnet test
 dotnet run --project ".\src\RunCatDashboard.App"
 ```
 
+## V1 Release publish
+
+Run the fixed Windows x64 self-contained folder publish from the repository root:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Publish-RunCatDashboard.ps1
+```
+
+The staging directory, zip artifact, runtime strategy and contamination checks
+are documented in [`RELEASE.md`](RELEASE.md).
+
 Diagnostic files are written only to `%LocalAppData%\RunCatDashboard\Logs`.
 Use `-- --log-level Trace` for one process, and add
 `--enable-high-frequency-trace` only when polling diagnostics are explicitly
