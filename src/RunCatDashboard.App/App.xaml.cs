@@ -104,6 +104,15 @@ public partial class App : System.Windows.Application
         }
     }
 
+    protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
+    {
+        base.OnSessionEnding(e);
+        if (!e.Cancel)
+        {
+            (MainWindow as MainWindow)?.PrepareForSessionEnding();
+        }
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
         List<Exception>? cleanupFailures = null;

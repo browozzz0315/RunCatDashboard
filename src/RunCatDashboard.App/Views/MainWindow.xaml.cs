@@ -403,6 +403,9 @@ public partial class MainWindow : Window
         }
     }
 
+    internal void PrepareForSessionEnding() =>
+        _shutdownCoordinator.PrepareForSessionEnding(SaveCurrentPosition);
+
     private void OnExitRequested()
     {
         Dispatcher.BeginInvoke(async () =>

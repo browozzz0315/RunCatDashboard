@@ -258,6 +258,7 @@ internal sealed class SettingsApplicationService : ISettingsApplicationService
                 _animationRuntime.ApplySelection(selectedAnimationId);
                 animationRuntimeChanged = true;
             }
+            // Resume on the caller's UI context: hotkey handles are thread-affine.
             saved = await _settings
                 .TryReplaceCurrentAsync(
                     latest =>
@@ -281,8 +282,7 @@ internal sealed class SettingsApplicationService : ISettingsApplicationService
                         mergedCandidate = candidate;
                         return candidate;
                     },
-                    cancellationToken)
-                .ConfigureAwait(false);
+                    cancellationToken);
         }
         catch
         {
@@ -346,15 +346,13 @@ internal sealed class SettingsApplicationService : ISettingsApplicationService
             try
             {
                 await _themeCoordinator
-                    .ApplyPreferenceAsync(applied.Appearance.ThemePreference, cancellationToken)
-                    .ConfigureAwait(false);
+                    .ApplyPreferenceAsync(applied.Appearance.ThemePreference, cancellationToken);
             }
             catch
             {
                 (bool themeRuntimeRollbackSucceeded, Exception? themeRollbackFailure) =
                     await TryRestoreThemePreferenceAsync(
-                        previous.Appearance.ThemePreference)
-                        .ConfigureAwait(false);
+                        previous.Appearance.ThemePreference);
                 bool themePersistenceRollbackSucceeded = false;
                 try
                 {
@@ -374,8 +372,7 @@ internal sealed class SettingsApplicationService : ISettingsApplicationService
                                 visibilityChanged,
                                 themeChanged,
                                 animationChanged),
-                            cancellationToken)
-                        .ConfigureAwait(false);
+                            cancellationToken);
                 }
                 catch (Exception rollbackException)
                 {
@@ -440,8 +437,7 @@ internal sealed class SettingsApplicationService : ISettingsApplicationService
             .Find(applied.Animation.SelectedAnimationId)?.BaseFrameIntervalMilliseconds ?? 250d;
         _mainViewModel.ApplyAnimationTiming(baseInterval, applied.Animation.SpeedPreference);
         RunAtLoginState state = await _runAtLogin
-            .ReconcileAsync(applied.Startup.RunAtLoginRequested, cancellationToken)
-            .ConfigureAwait(false);
+            .ReconcileAsync(applied.Startup.RunAtLoginRequested, cancellationToken);
         return state;
     }
 
@@ -682,8 +678,7 @@ internal sealed class SettingsApplicationService : ISettingsApplicationService
         try
         {
             await _themeCoordinator
-                .ApplyPreferenceAsync(preference)
-                .ConfigureAwait(false);
+                .ApplyPreferenceAsync(preference);
             return (true, null);
         }
         catch (Exception exception)
