@@ -93,8 +93,15 @@ internal sealed class JsonSettingsStore : ISettingsStore
                 throw new JsonException("Settings root must be a JSON object.");
             }
 
-            int version = document.RootElement.TryGetProperty("version", out JsonElement element) &&
-                element.TryGetInt32(out int parsedVersion)
+            bool hasVersion = document.RootElement.TryGetProperty(
+                "version",
+                out JsonElement element);
+            if (hasVersion && element.ValueKind is not JsonValueKind.Number)
+            {
+                throw new JsonException("Settings version must be a JSON number.");
+            }
+
+            int version = hasVersion && element.TryGetInt32(out int parsedVersion)
                     ? parsedVersion
                     : 0;
             if (version is not 1 and not 2 and not 3 and not 4 and not 5 &&
@@ -202,18 +209,28 @@ internal sealed class JsonSettingsStore : ISettingsStore
             _directory,
             $"settings.{category}-{timestamp}.json");
         _fileSystem.MoveFile(_settingsPath, backupPath, overwrite: false);
-        PruneInvalidBackups();
+        try
+        {
+            PruneInvalidBackups(backupPath);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // The new backup already exists; stale backups can be pruned next time.
+        }
         return backupPath;
     }
 
-    private void PruneInvalidBackups()
+    private void PruneInvalidBackups(string newestBackupPath)
     {
         string[] backups = _fileSystem
             .EnumerateFiles(_directory, "settings.*-*.json")
             .Where(path =>
                 Path.GetFileName(path).StartsWith("settings.corrupt-", StringComparison.Ordinal) ||
                 Path.GetFileName(path).StartsWith("settings.unsupported-v", StringComparison.Ordinal))
-            .OrderByDescending(_fileSystem.GetLastWriteTimeUtc)
+            // Moving keeps the original file time, so the new backup may look oldest.
+            .OrderByDescending(path => string.Equals(
+                path, newestBackupPath, StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(_fileSystem.GetLastWriteTimeUtc)
             .ThenByDescending(path => path, StringComparer.Ordinal)
             .ToArray();
         foreach (string staleBackup in backups.Skip(3))
@@ -231,8 +248,9 @@ internal sealed class JsonSettingsStore : ISettingsStore
                 .EnumerateFiles(_directory, $".{SettingsFileName}.*.tmp")
                 .ToArray();
         }
-        catch (DirectoryNotFoundException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            // Stale temporary files must not prevent startup.
             return;
         }
         foreach (string temporaryFile in temporaryFiles)

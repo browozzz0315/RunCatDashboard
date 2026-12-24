@@ -494,7 +494,12 @@ public sealed class JsonSettingsStoreTests : IDisposable
     [InlineData("null")]
     [InlineData("\"settings\"")]
     [InlineData("42")]
-    public async Task ValidJsonWithNonObjectRoot_IsBackedUpAndUsesDefaults(string json)
+    [InlineData("{ \"version\": \"6\" }")]
+    [InlineData("{ \"version\": null }")]
+    [InlineData("{ \"version\": true }")]
+    [InlineData("{ \"version\": {} }")]
+    [InlineData("{ \"version\": [] }")]
+    public async Task ValidJsonWithInvalidRootOrVersionType_IsBackedUpAndUsesDefaults(string json)
     {
         Directory.CreateDirectory(_directory);
         string settingsPath = Path.Combine(_directory, "settings.json");
@@ -522,6 +527,46 @@ public sealed class JsonSettingsStoreTests : IDisposable
         }
 
         Assert.Equal(3, Directory.EnumerateFiles(_directory, "settings.*-*.json").Count());
+    }
+
+    [Fact]
+    public async Task InvalidBackup_IsKeptWhenItsFileTimeIsOlderThanExistingBackups()
+    {
+        Directory.CreateDirectory(_directory);
+        for (int index = 0; index < 3; index++)
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(_directory, $"settings.corrupt-existing-{index}.json"), "old");
+        }
+        string settingsPath = Path.Combine(_directory, "settings.json");
+        await File.WriteAllTextAsync(settingsPath, "{ \"version\": 7 }");
+        File.SetLastWriteTimeUtc(settingsPath, DateTime.UtcNow.AddDays(-30));
+
+        await CreateStore().LoadAsync();
+
+        Assert.Single(Directory.EnumerateFiles(_directory, "settings.unsupported-v7-*.json"));
+        Assert.Equal(3, Directory.EnumerateFiles(_directory, "settings.*-*.json").Count());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Load_CleanupAndPruneFileErrorsDoNotPreventFallback(bool accessDenied)
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(Path.Combine(_directory, "settings.json"), "bad");
+        var store = new JsonSettingsStore(
+            _directory,
+            new EnumerateFailingFileSystem(accessDenied
+                ? new UnauthorizedAccessException("denied")
+                : new IOException("unavailable")));
+
+        SettingsLoadResult result = await store.LoadAsync();
+
+        Assert.Equal(AppSettings.Defaults, result.Settings);
+        string backup = Path.GetFileName(
+            Assert.Single(Directory.EnumerateFiles(_directory, "settings.corrupt-*.json")));
+        Assert.Contains(backup, result.Diagnostic);
     }
 
     [Fact]
@@ -571,6 +616,24 @@ public sealed class JsonSettingsStoreTests : IDisposable
         public void Unregister(nint windowHandle, int identifier)
         {
         }
+    }
+
+    private sealed class EnumerateFailingFileSystem(Exception failure) : ISettingsFileSystem
+    {
+        private readonly PhysicalSettingsFileSystem _inner = new();
+        public bool FileExists(string path) => _inner.FileExists(path);
+        public Task<string> ReadAllTextAsync(string path, CancellationToken token) =>
+            _inner.ReadAllTextAsync(path, token);
+        public Stream CreateWriteStream(string path) => _inner.CreateWriteStream(path);
+        public void MoveFile(string source, string destination, bool overwrite) =>
+            _inner.MoveFile(source, destination, overwrite);
+        public void ReplaceFile(string source, string destination) =>
+            _inner.ReplaceFile(source, destination);
+        public void DeleteFile(string path) => _inner.DeleteFile(path);
+        public void CreateDirectory(string path) => _inner.CreateDirectory(path);
+        public IEnumerable<string> EnumerateFiles(string directory, string pattern) =>
+            throw failure;
+        public DateTime GetLastWriteTimeUtc(string path) => _inner.GetLastWriteTimeUtc(path);
     }
 
     private sealed class ReplaceFailingFileSystem : ISettingsFileSystem
