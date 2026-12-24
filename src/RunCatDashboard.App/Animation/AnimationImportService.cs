@@ -56,6 +56,7 @@ internal sealed class AnimationImportService
             250);
 
         string? temporaryDirectory = null;
+        bool isPublished = false;
         try
         {
             temporaryDirectory = _storage.CreateTemporaryDirectory();
@@ -64,6 +65,7 @@ internal sealed class AnimationImportService
             _storage.LoadAndValidateFrames(temporaryDirectory, reRead);
             _storage.Publish(temporaryDirectory, animationId);
             temporaryDirectory = null;
+            isPublished = true;
             _catalog.Refresh();
             AnimationCatalogEntry? entry = _catalog.Find(animationId);
             if (entry is null || !entry.IsValid)
@@ -86,9 +88,8 @@ internal sealed class AnimationImportService
         }
         catch (Exception exception)
         {
-            bool temporaryImportStillExists = temporaryDirectory is not null;
             CleanupTemporaryDirectory(temporaryDirectory);
-            if (!temporaryImportStillExists)
+            if (isPublished)
             {
                 throw;
             }
@@ -222,7 +223,7 @@ internal sealed class AnimationManagementService : IAnimationManagementService
                         FormatVersion = AnimationSettings.CurrentFormatVersion
                     }
                 },
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken);
             if (!persisted)
             {
                 try { _runtime.ApplySelection(animationId); }

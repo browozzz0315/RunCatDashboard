@@ -98,6 +98,37 @@ public sealed class SpriteSheetParserTests : IDisposable
             () => parser.Parse(pixelBudgetPath, 1));
     }
 
+    [Fact]
+    public void OversizedHeader_IsRejectedBeforePixelDataIsDecoded()
+    {
+        Directory.CreateDirectory(_directory);
+        string path = Path.Combine(_directory, "oversized.png");
+        File.WriteAllBytes(path,
+        [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
+            0, 0, 0x75, 0x30, 0, 0, 0x75, 0x30
+        ]);
+
+        AnimationValidationException exception = Assert.Throws<AnimationValidationException>(
+            () => new SpriteSheetParser().Parse(path, 1));
+
+        Assert.Contains("來源圖片尺寸不可超過", exception.Message);
+    }
+
+    [Fact]
+    public void NonPngContentWithPngExtension_IsReportedAsUndecodable()
+    {
+        Directory.CreateDirectory(_directory);
+        string path = Path.Combine(_directory, "renamed.png");
+        File.WriteAllText(path, "This is plain text, long enough to fill a PNG header.");
+
+        AnimationValidationException exception = Assert.Throws<AnimationValidationException>(
+            () => new SpriteSheetParser().Parse(path, 1));
+
+        Assert.Contains("無法解碼", exception.Message);
+    }
+
     private string CreatePng(
         string fileName,
         int width,

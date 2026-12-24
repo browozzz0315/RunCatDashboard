@@ -53,6 +53,21 @@ public sealed class AnimationLibraryTests : IDisposable
     }
 
     [Fact]
+    public void Import_UnavailableStorageIsReportedAsValidationError()
+    {
+        Directory.CreateDirectory(_root);
+        string sourcePath = CreatePng("source.png", 8, 4);
+        string blockedPath = Path.Combine(_root, "Animations");
+        var storage = new AnimationLibraryStorage(blockedPath);
+        var catalog = new AnimationCatalog(storage);
+        var importer = new AnimationImportService(new SpriteSheetParser(), storage, catalog);
+        File.WriteAllText(blockedPath, "a file blocks the directory");
+
+        Assert.Throws<AnimationValidationException>(
+            () => importer.Import(sourcePath, 2, "My Cat"));
+    }
+
+    [Fact]
     public void ImportFailure_CleansTemporaryDirectory()
     {
         Directory.CreateDirectory(_root);
