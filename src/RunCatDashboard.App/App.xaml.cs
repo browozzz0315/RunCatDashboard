@@ -243,8 +243,12 @@ public partial class App : System.Windows.Application
                     "Recovered");
             }
         }
-        IRunAtLoginService runAtLogin = _serviceProvider.GetRequiredService<IRunAtLoginService>();
-        runAtLogin.ReconcileAsync(initial.Startup.RunAtLoginRequested).GetAwaiter().GetResult();
+        if (!settings.IsExistingFileUnreadable)
+        {
+            // Fallback defaults must not remove the user's run-at-login registration.
+            _serviceProvider.GetRequiredService<IRunAtLoginService>()
+                .ReconcileAsync(initial.Startup.RunAtLoginRequested).GetAwaiter().GetResult();
+        }
         _serviceProvider.GetRequiredService<IWindowVisibilityCoordinator>()
             .SetUserRequestedVisibility(initial.Window.IsDashboardVisible);
         _serviceProvider.GetRequiredService<IOverlayModeCoordinator>()
@@ -268,6 +272,10 @@ public partial class App : System.Windows.Application
         var mainWindow = _serviceProvider.GetRequiredService<MainWindow>();
         MainWindow = mainWindow;
         mainWindow.PrepareForStartup();
+        if (settings.IsExistingFileUnreadable && settings.LastDiagnostic is string diagnostic)
+        {
+            mainViewModel.ReportOverlayError(diagnostic);
+        }
         _lifecycleLogger.LogInformation(
             "Primary application startup completed. {Operation} {Subsystem}",
             "PrepareForStartup",

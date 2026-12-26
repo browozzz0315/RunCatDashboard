@@ -38,7 +38,7 @@ fullscreen observation 不會把暫時 actual hidden 寫回 settings。
 7. 使用完整 `rcMonitor` 比較 bounds，不使用定位用途的 `rcWork`。
 8. 邊界容許值固定為 2 physical pixels，支援負座標與多 monitor。
 
-DWM 與 fallback 均失敗、monitor 查詢失敗或 callback／timer／dispatcher／政策套用失敗時，保留可診斷 fault 並採 fail-visible。後續成功 observation 會清除 transient observation/application fault，恢復正常 applied state。
+DWM 與 fallback 均失敗、monitor 查詢失敗或 callback／timer／dispatcher／政策套用失敗時，保留可診斷 fault 並採 fail-visible。後續成功 observation 會清除 transient observation/application fault，恢復正常 applied state。Foreground 視窗不在任何 monitor 上（螢幕外的輔助視窗或剛關閉的視窗）不可能是全螢幕，視為排除條件而非 fault。
 
 每秒 reconciliation 不逐次寫日誌。只有 fullscreen／visibility／topmost semantic
 transition、fault episode 的第一次 failure及 recovery會記錄；Win32 operation、error

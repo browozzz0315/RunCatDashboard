@@ -570,6 +570,69 @@ public sealed class JsonSettingsStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Load_WhenFileStaysLocked_KeepsOriginalAndBlocksSaving()
+    {
+        AppSettings original = AppSettings.Defaults with
+        {
+            Window = AppSettings.Defaults.Window with { Left = 123, Top = 45 }
+        };
+        await CreateStore().SaveAsync(original);
+        string settingsPath = Path.Combine(_directory, "settings.json");
+        int delays = 0;
+        var store = new JsonSettingsStore(
+            _directory,
+            new PhysicalSettingsFileSystem(),
+            delayAsync: (_, _) => { delays++; return Task.CompletedTask; });
+        await using var service = new SettingsService(store);
+
+        await using (new FileStream(
+            settingsPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await service.LoadAsync();
+        }
+
+        Assert.Equal(JsonSettingsStore.ReadAttempts - 1, delays);
+        Assert.Equal(AppSettings.Defaults, service.Current);
+        Assert.True(service.IsExistingFileUnreadable);
+        Assert.NotNull(service.LastDiagnostic);
+
+        service.Update(current => current with
+        {
+            Window = current.Window with { IsDashboardVisible = false }
+        });
+        await service.FlushAsync();
+        Assert.False(await service.TryReplaceCurrentAsync(current => current));
+
+        SettingsLoadResult reloaded = await CreateStore().LoadAsync();
+        Assert.Equal(original, reloaded.Settings);
+        Assert.False(reloaded.IsExistingFileUnreadable);
+        Assert.Empty(Directory.EnumerateFiles(_directory, "*.tmp"));
+    }
+
+    [Fact]
+    public async Task Load_WhenFileIsLockedBriefly_RetriesAndLoadsSettings()
+    {
+        AppSettings original = AppSettings.Defaults with
+        {
+            Window = AppSettings.Defaults.Window with { Left = 123, Top = 45 }
+        };
+        await CreateStore().SaveAsync(original);
+        var fileLock = new FileStream(
+            Path.Combine(_directory, "settings.json"),
+            FileMode.Open, FileAccess.Read, FileShare.None);
+        var store = new JsonSettingsStore(
+            _directory,
+            new PhysicalSettingsFileSystem(),
+            delayAsync: (_, _) => { fileLock.Dispose(); return Task.CompletedTask; });
+
+        SettingsLoadResult result = await store.LoadAsync();
+
+        Assert.Equal(original, result.Settings);
+        Assert.Null(result.Diagnostic);
+        await store.SaveAsync(AppSettings.Defaults);
+    }
+
+    [Fact]
     public async Task AtomicReplaceFailure_LeavesOldFileIntactAndCleansTemp()
     {
         Directory.CreateDirectory(_directory);

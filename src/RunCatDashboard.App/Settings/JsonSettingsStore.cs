@@ -41,6 +41,8 @@ internal sealed class PhysicalSettingsFileSystem : ISettingsFileSystem
 internal sealed class JsonSettingsStore : ISettingsStore
 {
     internal const string SettingsFileName = "settings.json";
+    internal const int ReadAttempts = 5;
+    internal static readonly TimeSpan ReadRetryDelay = TimeSpan.FromMilliseconds(200);
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -61,11 +63,14 @@ internal sealed class JsonSettingsStore : ISettingsStore
     private readonly string _settingsPath;
     private readonly ISettingsFileSystem _fileSystem;
     private readonly TimeProvider _timeProvider;
+    private readonly Func<TimeSpan, CancellationToken, Task> _delayAsync;
+    private volatile bool _isExistingFileUnreadable;
 
     internal JsonSettingsStore(
         string directory,
         ISettingsFileSystem fileSystem,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        Func<TimeSpan, CancellationToken, Task>? delayAsync = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         ArgumentNullException.ThrowIfNull(fileSystem);
@@ -73,10 +78,12 @@ internal sealed class JsonSettingsStore : ISettingsStore
         _settingsPath = Path.Combine(directory, SettingsFileName);
         _fileSystem = fileSystem;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _delayAsync = delayAsync ?? Task.Delay;
     }
 
     public async Task<SettingsLoadResult> LoadAsync(CancellationToken cancellationToken = default)
     {
+        _isExistingFileUnreadable = false;
         CleanupTemporaryFiles();
         if (!_fileSystem.FileExists(_settingsPath))
         {
@@ -85,8 +92,7 @@ internal sealed class JsonSettingsStore : ISettingsStore
 
         try
         {
-            string json = await _fileSystem.ReadAllTextAsync(_settingsPath, cancellationToken)
-                .ConfigureAwait(false);
+            string json = await ReadSettingsTextAsync(cancellationToken).ConfigureAwait(false);
             using JsonDocument document = JsonDocument.Parse(json);
             if (document.RootElement.ValueKind is not JsonValueKind.Object)
             {
@@ -139,9 +145,39 @@ internal sealed class JsonSettingsStore : ISettingsStore
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            if (!_fileSystem.FileExists(_settingsPath))
+            {
+                return new SettingsLoadResult(AppSettings.Defaults, null);
+            }
+
+            // Saving defaults now would destroy settings that are only temporarily unreadable.
+            _isExistingFileUnreadable = true;
             return new SettingsLoadResult(
                 AppSettings.Defaults,
-                $"讀取設定檔失敗，已使用預設值：{exception.Message}");
+                "無法讀取設定檔，本次使用預設值且不會保存變更，以保留原設定；" +
+                $"請稍後重新啟動程式：{exception.Message}")
+            {
+                IsExistingFileUnreadable = true
+            };
+        }
+    }
+
+    private async Task<string> ReadSettingsTextAsync(CancellationToken cancellationToken)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await _fileSystem.ReadAllTextAsync(_settingsPath, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception) when (
+                attempt < ReadAttempts &&
+                (exception is IOException or UnauthorizedAccessException))
+            {
+                // Antivirus or backup tools usually hold the file only briefly.
+                await _delayAsync(ReadRetryDelay, cancellationToken).ConfigureAwait(false);
+            }
         }
     }
 
@@ -157,6 +193,11 @@ internal sealed class JsonSettingsStore : ISettingsStore
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(settings);
+        if (_isExistingFileUnreadable)
+        {
+            throw new IOException(
+                "The existing settings file could not be read and will not be overwritten.");
+        }
         _fileSystem.CreateDirectory(_directory);
         string temporaryPath = Path.Combine(
             _directory,

@@ -174,6 +174,31 @@ public sealed class FullscreenObservationSourceTests
         Assert.Equal(0, native.DwmReadCount);
     }
 
+    [Fact]
+    public void Observe_WhenForegroundIsOnNoMonitor_IsExcludedWithoutFault()
+    {
+        var native = CreateNative();
+        native.Monitors.Remove(ForegroundWindow);
+
+        FullscreenObservation result = CreateSource(native).Observe(OverlayWindow);
+
+        Assert.False(result.IsFullscreen);
+        Assert.Null(result.Fault);
+        Assert.Contains("not on any monitor", result.ForegroundDiagnostic);
+    }
+
+    [Fact]
+    public void Observe_WhenOverlayIsOnNoMonitor_RemainsDiagnostic()
+    {
+        var native = CreateNative();
+        native.Monitors.Remove(OverlayWindow);
+
+        FullscreenObservation result = CreateSource(native).Observe(OverlayWindow);
+
+        Assert.False(result.IsFullscreen);
+        Assert.Equal("GetOverlayMonitor", result.FaultOperation);
+    }
+
     private static FullscreenObservationSource CreateSource(FakeNativeFullscreenApi native) =>
         new(native);
 
@@ -259,6 +284,7 @@ public sealed class FullscreenObservationSourceTests
             return WindowRectSucceeds;
         }
 
-        public MonitorSnapshot GetMonitorForWindow(nint windowHandle) => Monitors[windowHandle];
+        public MonitorSnapshot? GetMonitorForWindow(nint windowHandle) =>
+            Monitors.TryGetValue(windowHandle, out MonitorSnapshot monitor) ? monitor : null;
     }
 }

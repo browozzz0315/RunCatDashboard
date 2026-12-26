@@ -7,6 +7,8 @@ public interface ISettingsService : IAsyncDisposable
 {
     AppSettings Current { get; }
     string? LastDiagnostic { get; }
+    /// <summary>Whether an unreadable settings file is being kept, so changes are not saved.</summary>
+    bool IsExistingFileUnreadable => false;
     event Action<AppSettings>? Changed;
     event Action<string?>? DiagnosticChanged;
     Task LoadAsync(CancellationToken cancellationToken = default);
@@ -46,6 +48,7 @@ internal sealed class SettingsService : ISettingsService
 
     public AppSettings Current { get { lock (_gate) return _current; } }
     public string? LastDiagnostic { get; private set; }
+    public bool IsExistingFileUnreadable { get; private set; }
     public event Action<AppSettings>? Changed;
     public event Action<string?>? DiagnosticChanged;
 
@@ -58,6 +61,7 @@ internal sealed class SettingsService : ISettingsService
             _current = result.Settings;
             _revision = 0;
             _savedRevision = 0;
+            IsExistingFileUnreadable = result.IsExistingFileUnreadable;
         }
         SetDiagnostic(result.Diagnostic);
         if (result.Diagnostic is null)

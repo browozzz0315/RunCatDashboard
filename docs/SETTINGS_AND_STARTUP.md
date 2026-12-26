@@ -96,6 +96,10 @@ Settings 在建立 MainWindow 及第一次顯示以前載入、驗證。Malforme
 `settings.unsupported-v<version>-<timestamp>.json`，兩者都以 defaults 啟動，且不
 直接覆寫原檔。兩類備份合計只保留最近 3 份。
 
+設定檔存在但暫時無法讀取（例如被其他程式鎖住）時會短暫重試；仍失敗則本次以
+defaults 啟動、顯示 diagnostic，且整個執行期間不寫入設定檔，也不 reconcile Windows
+登入啟動，避免 defaults 覆蓋原設定。重新啟動後會再次讀取原檔。
+
 每次保存先在設定檔同目錄建立唯一 temporary file，完成 JSON serialization、
 flush 與 disk flush 後，再以 replace（既有檔）或 move（首次建立）切換成正式檔。
 失敗會清理本次 temporary file、保留舊設定檔並發布 diagnostic，不使 App crash。
@@ -136,10 +140,11 @@ sampling 保持單一 loop。interval 改變會以 bounded change signal 喚醒�
 相同值不重新排程；不 Stop/Start loop。Stop／Dispose 後 interval 修改只更新資料，
 不會復活 loop。
 
-MainWindow code-behind 只把 Left／Top 純資料交給 settings service。restore 期間關閉
-LocationChanged 回寫，restore 後的移動與 display clamp 走 debounce；drag/clamp 完成
-以及真正退出前都擷取最終位置。persisted 座標先套用，再用 HWND 所在 monitor 的
-DPI-aware work area clamp。
+MainWindow code-behind 只把 Left／Top 純資料交給 settings service。保存的是使用者拖曳
+完成後的偏好位置；螢幕解析度、尺寸模式改變造成的 clamp 只影響目前顯示位置，不回寫。
+persisted 座標先套用，再用 HWND 所在 monitor 的 DPI-aware work area clamp；display
+或尺寸改變時都從偏好位置重新 clamp，因此睡眠喚醒等暫時縮小的工作區恢復後會回到原位。
+隱藏啟動時只有估計高度，第一次實際顯示的 layout 完成後會再定位一次。
 
 Overlay 尺寸或可見欄位改變時不重建 MainWindow，也不停止或重啟 sampling／animation。
 WPF 完成 content-driven layout 後，MainWindow lifecycle 使用新的

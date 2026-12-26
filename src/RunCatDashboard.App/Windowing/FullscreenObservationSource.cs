@@ -36,7 +36,8 @@ internal interface INativeFullscreenApi
         out PixelBounds bounds,
         out int errorCode);
 
-    MonitorSnapshot GetMonitorForWindow(nint windowHandle);
+    /// <summary>Returns null when the window is not on any monitor.</summary>
+    MonitorSnapshot? GetMonitorForWindow(nint windowHandle);
 }
 
 internal sealed class FullscreenObservationSource : IFullscreenObservationSource
@@ -67,7 +68,8 @@ internal sealed class FullscreenObservationSource : IFullscreenObservationSource
         MonitorSnapshot overlayMonitor;
         try
         {
-            overlayMonitor = _nativeApi.GetMonitorForWindow(overlayWindowHandle);
+            overlayMonitor = _nativeApi.GetMonitorForWindow(overlayWindowHandle)
+                ?? throw new InvalidOperationException("The overlay is not on any monitor.");
         }
         catch (Exception exception) when (exception is Win32Exception or InvalidOperationException)
         {
@@ -163,10 +165,10 @@ internal sealed class FullscreenObservationSource : IFullscreenObservationSource
             };
         }
 
-        MonitorSnapshot foregroundMonitor;
+        MonitorSnapshot? resolvedForegroundMonitor;
         try
         {
-            foregroundMonitor = _nativeApi.GetMonitorForWindow(foregroundWindow);
+            resolvedForegroundMonitor = _nativeApi.GetMonitorForWindow(foregroundWindow);
         }
         catch (Exception exception) when (exception is Win32Exception or InvalidOperationException)
         {
@@ -181,6 +183,12 @@ internal sealed class FullscreenObservationSource : IFullscreenObservationSource
                 NativeErrorCode = (exception as Win32Exception)?.NativeErrorCode,
                 HResultCode = exception.HResult
             };
+        }
+
+        if (resolvedForegroundMonitor is not MonitorSnapshot foregroundMonitor)
+        {
+            // Off-screen helper windows and windows that just closed cannot be fullscreen.
+            return Excluded("Foreground window is not on any monitor", overlayDiagnostic);
         }
 
         bool fullscreen = FullscreenGeometry.CoversMonitor(
