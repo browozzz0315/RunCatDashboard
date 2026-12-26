@@ -2,8 +2,9 @@
 
 ## Open project
 
+Run from the repository root:
+
 ```powershell
-Set-Location "D:\.repos\RunCatDashboard"
 code .
 ```
 
@@ -21,6 +22,29 @@ dotnet test
 dotnet run --project ".\src\RunCatDashboard.App"
 ```
 
+## V1 Release publish
+
+The V1 package target is Windows x64. The script fixes the publish RID to
+`win-x64`, but it does not enforce the publisher host architecture. The currently
+verified publisher baseline is Windows x64 with the .NET 10 SDK, Windows
+PowerShell 5.1 and NuGet restore access or an equivalent local package cache.
+The documented process intentionally uses `powershell.exe`; PowerShell 7 and
+`pwsh` are not required.
+
+Run the fixed Windows x64 self-contained folder publish from the repository root:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Publish-RunCatDashboard.ps1
+```
+
+The command cleans `artifacts/release/win-x64/`, publishes the application,
+validates the staging directory, creates
+`artifacts/release/RunCatDashboard-v1-win-x64.zip`, and validates the archive.
+The runtime strategy, publisher/end-user prerequisite distinction, verified
+Windows Sandbox baseline and pending V1 release checks are documented in
+[`RELEASE.md`](RELEASE.md). End users run `RunCatDashboard.exe` from the
+extracted self-contained ZIP and do not need the .NET 10 SDK or Desktop Runtime.
+
 Diagnostic files are written only to `%LocalAppData%\RunCatDashboard\Logs`.
 Use `-- --log-level Trace` for one process, and add
 `--enable-high-frequency-trace` only when polling diagnostics are explicitly
@@ -30,21 +54,17 @@ privacy, failure handling, and manual verification.
 
 ## Native Codex session
 
+Run from the repository root:
+
 ```powershell
-Set-Location "D:\.repos\RunCatDashboard"
 codex
-```
-
-Equivalent explicit working directory:
-
-```powershell
-codex -C "D:\.repos\RunCatDashboard"
 ```
 
 ## Headroom-wrapped Codex session
 
+Run from the repository root:
+
 ```powershell
-Set-Location "D:\.repos\RunCatDashboard"
 headroom wrap codex
 ```
 
@@ -70,8 +90,9 @@ repeated exit/relaunch checks.
 
 Settings tests use injectable file and Registry adapters and never modify the
 real HKCU Run key. Before release, follow
-[`SETTINGS_AND_STARTUP.md`](SETTINGS_AND_STARTUP.md): inspect schema v1 under
-LocalAppData and its schema v6 migration, animation catalog fallback, malformed/unsupported backups, hidden startup without Show/Hide
+[`SETTINGS_AND_STARTUP.md`](SETTINGS_AND_STARTUP.md): inspect current schema v6
+under LocalAppData and migrations from versions 1 through 5, animation catalog
+fallback, malformed/unsupported backups, hidden startup without Show/Hide
 flicker, multi-monitor placement, runtime sampling changes, Settings Save/Cancel,
 quoted executable reconciliation, and explicit shutdown flush. Debug output may
 be locked by a running app; do not terminate a user process, and verify with

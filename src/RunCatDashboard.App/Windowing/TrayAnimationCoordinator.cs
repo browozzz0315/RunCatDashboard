@@ -132,7 +132,7 @@ internal sealed class TrayAnimationCoordinator : ITrayAnimationCoordinator
         catch (Exception exception)
         {
             LogException("ApplyTrayResolvedTheme", exception);
-            SetDiagnostic("蝟餌絞主題切換失敗，已保留先前系統匣圖示。 ");
+            SetDiagnostic("系統匣主題切換失敗，已保留先前系統匣圖示。");
         }
     }
 

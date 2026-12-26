@@ -489,6 +489,30 @@ public sealed class JsonSettingsStoreTests : IDisposable
         Assert.Single(Directory.EnumerateFiles(_directory, $"{backupPrefix}*.json"));
     }
 
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("null")]
+    [InlineData("\"settings\"")]
+    [InlineData("42")]
+    [InlineData("{ \"version\": \"6\" }")]
+    [InlineData("{ \"version\": null }")]
+    [InlineData("{ \"version\": true }")]
+    [InlineData("{ \"version\": {} }")]
+    [InlineData("{ \"version\": [] }")]
+    public async Task ValidJsonWithInvalidRootOrVersionType_IsBackedUpAndUsesDefaults(string json)
+    {
+        Directory.CreateDirectory(_directory);
+        string settingsPath = Path.Combine(_directory, "settings.json");
+        await File.WriteAllTextAsync(settingsPath, json);
+
+        SettingsLoadResult result = await CreateStore().LoadAsync();
+
+        Assert.Equal(AppSettings.Defaults, result.Settings);
+        Assert.NotNull(result.Diagnostic);
+        Assert.False(File.Exists(settingsPath));
+        Assert.Single(Directory.EnumerateFiles(_directory, "settings.corrupt-*.json"));
+    }
+
     [Fact]
     public async Task InvalidBackups_ArePrunedToNewestThreeCombined()
     {
@@ -503,6 +527,109 @@ public sealed class JsonSettingsStoreTests : IDisposable
         }
 
         Assert.Equal(3, Directory.EnumerateFiles(_directory, "settings.*-*.json").Count());
+    }
+
+    [Fact]
+    public async Task InvalidBackup_IsKeptWhenItsFileTimeIsOlderThanExistingBackups()
+    {
+        Directory.CreateDirectory(_directory);
+        for (int index = 0; index < 3; index++)
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(_directory, $"settings.corrupt-existing-{index}.json"), "old");
+        }
+        string settingsPath = Path.Combine(_directory, "settings.json");
+        await File.WriteAllTextAsync(settingsPath, "{ \"version\": 7 }");
+        File.SetLastWriteTimeUtc(settingsPath, DateTime.UtcNow.AddDays(-30));
+
+        await CreateStore().LoadAsync();
+
+        Assert.Single(Directory.EnumerateFiles(_directory, "settings.unsupported-v7-*.json"));
+        Assert.Equal(3, Directory.EnumerateFiles(_directory, "settings.*-*.json").Count());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Load_CleanupAndPruneFileErrorsDoNotPreventFallback(bool accessDenied)
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(Path.Combine(_directory, "settings.json"), "bad");
+        var store = new JsonSettingsStore(
+            _directory,
+            new EnumerateFailingFileSystem(accessDenied
+                ? new UnauthorizedAccessException("denied")
+                : new IOException("unavailable")));
+
+        SettingsLoadResult result = await store.LoadAsync();
+
+        Assert.Equal(AppSettings.Defaults, result.Settings);
+        string backup = Path.GetFileName(
+            Assert.Single(Directory.EnumerateFiles(_directory, "settings.corrupt-*.json")));
+        Assert.Contains(backup, result.Diagnostic);
+    }
+
+    [Fact]
+    public async Task Load_WhenFileStaysLocked_KeepsOriginalAndBlocksSaving()
+    {
+        AppSettings original = AppSettings.Defaults with
+        {
+            Window = AppSettings.Defaults.Window with { Left = 123, Top = 45 }
+        };
+        await CreateStore().SaveAsync(original);
+        string settingsPath = Path.Combine(_directory, "settings.json");
+        int delays = 0;
+        var store = new JsonSettingsStore(
+            _directory,
+            new PhysicalSettingsFileSystem(),
+            delayAsync: (_, _) => { delays++; return Task.CompletedTask; });
+        await using var service = new SettingsService(store);
+
+        await using (new FileStream(
+            settingsPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await service.LoadAsync();
+        }
+
+        Assert.Equal(JsonSettingsStore.ReadAttempts - 1, delays);
+        Assert.Equal(AppSettings.Defaults, service.Current);
+        Assert.True(service.IsExistingFileUnreadable);
+        Assert.NotNull(service.LastDiagnostic);
+
+        service.Update(current => current with
+        {
+            Window = current.Window with { IsDashboardVisible = false }
+        });
+        await service.FlushAsync();
+        Assert.False(await service.TryReplaceCurrentAsync(current => current));
+
+        SettingsLoadResult reloaded = await CreateStore().LoadAsync();
+        Assert.Equal(original, reloaded.Settings);
+        Assert.False(reloaded.IsExistingFileUnreadable);
+        Assert.Empty(Directory.EnumerateFiles(_directory, "*.tmp"));
+    }
+
+    [Fact]
+    public async Task Load_WhenFileIsLockedBriefly_RetriesAndLoadsSettings()
+    {
+        AppSettings original = AppSettings.Defaults with
+        {
+            Window = AppSettings.Defaults.Window with { Left = 123, Top = 45 }
+        };
+        await CreateStore().SaveAsync(original);
+        var fileLock = new FileStream(
+            Path.Combine(_directory, "settings.json"),
+            FileMode.Open, FileAccess.Read, FileShare.None);
+        var store = new JsonSettingsStore(
+            _directory,
+            new PhysicalSettingsFileSystem(),
+            delayAsync: (_, _) => { fileLock.Dispose(); return Task.CompletedTask; });
+
+        SettingsLoadResult result = await store.LoadAsync();
+
+        Assert.Equal(original, result.Settings);
+        Assert.Null(result.Diagnostic);
+        await store.SaveAsync(AppSettings.Defaults);
     }
 
     [Fact]
@@ -552,6 +679,24 @@ public sealed class JsonSettingsStoreTests : IDisposable
         public void Unregister(nint windowHandle, int identifier)
         {
         }
+    }
+
+    private sealed class EnumerateFailingFileSystem(Exception failure) : ISettingsFileSystem
+    {
+        private readonly PhysicalSettingsFileSystem _inner = new();
+        public bool FileExists(string path) => _inner.FileExists(path);
+        public Task<string> ReadAllTextAsync(string path, CancellationToken token) =>
+            _inner.ReadAllTextAsync(path, token);
+        public Stream CreateWriteStream(string path) => _inner.CreateWriteStream(path);
+        public void MoveFile(string source, string destination, bool overwrite) =>
+            _inner.MoveFile(source, destination, overwrite);
+        public void ReplaceFile(string source, string destination) =>
+            _inner.ReplaceFile(source, destination);
+        public void DeleteFile(string path) => _inner.DeleteFile(path);
+        public void CreateDirectory(string path) => _inner.CreateDirectory(path);
+        public IEnumerable<string> EnumerateFiles(string directory, string pattern) =>
+            throw failure;
+        public DateTime GetLastWriteTimeUtc(string path) => _inner.GetLastWriteTimeUtc(path);
     }
 
     private sealed class ReplaceFailingFileSystem : ISettingsFileSystem

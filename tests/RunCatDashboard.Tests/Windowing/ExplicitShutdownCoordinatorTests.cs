@@ -38,6 +38,35 @@ public sealed class ExplicitShutdownCoordinatorTests
     }
 
     [Fact]
+    public void SessionEnding_FlushesAndKeepsDashboardVisibleWhenWindowCloses()
+    {
+        var order = new List<string>();
+        var visibility = new WindowVisibilityCoordinator();
+        var coordinator = new ExplicitShutdownCoordinator(
+            visibility,
+            new FakeSettingsService(order));
+
+        coordinator.PrepareForSessionEnding(() => order.Add("capture"));
+
+        Assert.Equal(["capture", "flush"], order);
+        Assert.False(visibility.HandleWindowClosing());
+        Assert.True(visibility.State.IsUserRequestedVisible);
+    }
+
+    [Fact]
+    public void SessionEnding_CaptureFailureDoesNotEscape()
+    {
+        var visibility = new WindowVisibilityCoordinator();
+        var coordinator = new ExplicitShutdownCoordinator(
+            visibility,
+            new FakeSettingsService([]));
+
+        coordinator.PrepareForSessionEnding(() => throw new InvalidOperationException("capture"));
+
+        Assert.True(visibility.State.IsExiting);
+    }
+
+    [Fact]
     public async Task LoggingFlushFailure_DoesNotPreventApplicationShutdown()
     {
         var order = new List<string>();

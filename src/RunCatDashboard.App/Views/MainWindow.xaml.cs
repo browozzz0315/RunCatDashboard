@@ -42,7 +42,7 @@ public partial class MainWindow : Window
     private bool _hasStartedBackgroundLifecycle;
     private bool _isSizeClampPending;
     private bool _isInitialPlacementPending;
-    private bool _hasPersistedPosition;
+    private System.Windows.Point? _preferredPosition;
 #if DEBUG
     private readonly List<string> _startupLayoutEvents = [];
     private bool _hasRecordedFirstSizeChanged;
@@ -350,8 +350,18 @@ public partial class MainWindow : Window
             return;
         }
 
+        var positionBeforeDrag = new System.Windows.Point(Left, Top);
         DragMove();
+        var droppedPosition = new System.Windows.Point(Left, Top);
+        if (droppedPosition == positionBeforeDrag)
+        {
+            return;
+        }
+
+        _preferredPosition = droppedPosition;
         TryClampToCurrentWorkArea();
+        _preferredPosition = new System.Windows.Point(Left, Top);
+        SavePreferredPosition();
     }
 
     private void OnOverlaySizeChanged(object sender, SizeChangedEventArgs e)
@@ -368,7 +378,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!_isPositionRestored)
+        if (_isInitialPlacementPending)
         {
             TryCompleteInitialPlacement();
             return;
@@ -400,8 +410,15 @@ public partial class MainWindow : Window
         if (_visibilityCoordinator.HandleWindowClosing())
         {
             e.Cancel = true;
+            return;
         }
+
+        // The window handle, which owns the hotkeys, is already destroyed in OnClosed.
+        _globalHotKeyController.Dispose();
     }
+
+    internal void PrepareForSessionEnding() =>
+        _shutdownCoordinator.PrepareForSessionEnding(SavePreferredPosition);
 
     private void OnExitRequested()
     {
@@ -413,7 +430,7 @@ public partial class MainWindow : Window
             }
 
             await _shutdownCoordinator.ShutdownAsync(
-                SaveCurrentPosition,
+                SavePreferredPosition,
                 _settingsWindowService.Close,
                 Close,
                 System.Windows.Application.Current.Shutdown);
@@ -477,6 +494,7 @@ public partial class MainWindow : Window
             {
                 if (!_isClosed)
                 {
+                    MoveToPreferredPosition();
                     TryClampToCurrentWorkArea();
                     _displayMonitor.NotifyDisplaySettingsChanged();
                 }
@@ -532,10 +550,6 @@ public partial class MainWindow : Window
         try
         {
             _displayMonitor.NotifyOverlayMonitorChanged();
-            if (_isPositionRestored)
-            {
-                SaveCurrentPosition();
-            }
         }
         catch (Exception exception)
         {
@@ -658,12 +672,10 @@ public partial class MainWindow : Window
     {
         _isPositionRestored = false;
         WindowSettings persisted = _settingsService.Current.Window;
-        _hasPersistedPosition =
-            persisted.Left is double && persisted.Top is double;
         if (persisted.Left is double left && persisted.Top is double top)
         {
-            Left = left;
-            Top = top;
+            _preferredPosition = new System.Windows.Point(left, top);
+            MoveToPreferredPosition();
         }
 
         _isInitialPlacementPending = true;
@@ -679,21 +691,27 @@ public partial class MainWindow : Window
             return;
         }
 
-        _isInitialPlacementPending = false;
+        // A window that has never been shown only has an estimated height, so the
+        // placement is completed again when its first real layout arrives.
+        _isInitialPlacementPending = ActualWidth <= 0 || ActualHeight <= 0;
         try
         {
-            if (_hasPersistedPosition)
+            if (_preferredPosition is not null)
             {
                 TryClampToCurrentWorkArea();
             }
             else
             {
                 PositionAtInitialWorkAreaLocation();
+                if (!_isInitialPlacementPending)
+                {
+                    _preferredPosition = new System.Windows.Point(Left, Top);
+                }
             }
         }
         finally
         {
-            _isPositionRestored = true;
+            _isPositionRestored = !_isInitialPlacementPending;
         }
     }
 
@@ -730,7 +748,12 @@ public partial class MainWindow : Window
         try
         {
             WindowWorkArea workArea = _workAreaProvider.GetForWindow(_windowHandle);
-            var current = new WindowBounds(Left, Top, GetWindowWidth(), GetWindowHeight());
+            // Clamp from the position the user chose, so a temporary small screen or
+            // larger size mode does not permanently move the window.
+            System.Windows.Point desired =
+                _preferredPosition ?? new System.Windows.Point(Left, Top);
+            var current = new WindowBounds(
+                desired.X, desired.Y, GetWindowWidth(), GetWindowHeight());
             ApplyWindowBounds(WindowPositionClamp.Clamp(current, workArea));
             ReportPlacementRecovery("ClampWindowPosition");
         }
@@ -766,15 +789,29 @@ public partial class MainWindow : Window
         Top = bounds.Top;
     }
 
-    private void SaveCurrentPosition()
+    /// <summary>
+    /// Returns to the preferred monitor first, so the clamp uses that monitor's work area.
+    /// </summary>
+    private void MoveToPreferredPosition()
     {
-        if (!WindowPositionPersistence.ShouldSave(_isPositionRestored, Left, Top))
+        if (_preferredPosition is System.Windows.Point preferred)
+        {
+            Left = preferred.X;
+            Top = preferred.Y;
+        }
+    }
+
+    private void SavePreferredPosition()
+    {
+        if (_preferredPosition is not System.Windows.Point preferred ||
+            !WindowPositionPersistence.ShouldSave(
+                _isPositionRestored, preferred.X, preferred.Y))
         {
             return;
         }
 
-        double left = Left;
-        double top = Top;
+        double left = preferred.X;
+        double top = preferred.Y;
         _settingsService.Update(current => current with
         {
             Window = current.Window with { Left = left, Top = top }

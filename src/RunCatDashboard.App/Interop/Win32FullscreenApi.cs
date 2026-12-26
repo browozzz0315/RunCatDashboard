@@ -67,14 +67,14 @@ internal sealed class Win32FullscreenApi : INativeFullscreenApi
         return succeeded;
     }
 
-    public MonitorSnapshot GetMonitorForWindow(nint windowHandle)
+    public MonitorSnapshot? GetMonitorForWindow(nint windowHandle)
     {
         nint monitorHandle = NativeMonitorMethods.MonitorFromWindow(
             windowHandle,
             NativeFullscreenMethods.MonitorDefaultToNull);
         if (monitorHandle == nint.Zero)
         {
-            throw new InvalidOperationException("MonitorFromWindow returned no monitor.");
+            return null;
         }
 
         var monitorInfo = new MonitorInfo

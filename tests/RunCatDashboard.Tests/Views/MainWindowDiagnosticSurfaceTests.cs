@@ -139,6 +139,19 @@ public sealed class MainWindowDiagnosticSurfaceTests
     }
 
     [Fact]
+    public async Task CodeBehind_ReleasesHotKeysBeforeTheWindowHandleIsDestroyed()
+    {
+        string code = await File.ReadAllTextAsync(GetMainWindowPath("MainWindow.xaml.cs"));
+
+        int closing = code.IndexOf("private void OnWindowClosing(", StringComparison.Ordinal);
+        int nextMethod = code.IndexOf(
+            "PrepareForSessionEnding()", closing, StringComparison.Ordinal);
+
+        Assert.True(closing >= 0);
+        Assert.Contains("_globalHotKeyController.Dispose();", code[closing..nextMethod]);
+    }
+
+    [Fact]
     public async Task FullscreenPolicyControl_LivesOnlyInSettingsWindow()
     {
         string mainXaml = await File.ReadAllTextAsync(GetMainWindowPath("MainWindow.xaml"));

@@ -24,6 +24,35 @@ public sealed class ExplicitShutdownCoordinator
             Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
     }
 
+    /// <summary>
+    /// Synchronously saves state before Windows ends the session. Beginning exit
+    /// first keeps the resulting window close from being saved as a user hide.
+    /// </summary>
+    internal void PrepareForSessionEnding(Action captureFinalPosition)
+    {
+        try
+        {
+            _visibility.BeginExit();
+            captureFinalPosition();
+            _settings.FlushAsync().GetAwaiter().GetResult();
+        }
+        catch (Exception exception)
+        {
+            try
+            {
+                _logger.LogError(
+                    exception,
+                    "Session-ending preparation failed. {Operation} {Subsystem}",
+                    "PrepareForSessionEnding",
+                    "Shutdown");
+            }
+            catch
+            {
+                // Logging failure must not block Windows from ending the session.
+            }
+        }
+    }
+
     internal async Task<bool> ShutdownAsync(
         Action captureFinalPosition,
         Action closeSettingsWindow,

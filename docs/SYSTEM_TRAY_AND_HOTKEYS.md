@@ -83,8 +83,8 @@ user-requested visibility 設為 false。系統匣 `退出` 是唯一真正退�
 
 1. `ApplicationExitCoordinator` 發布要求，visibility coordinator 以冪等方式標記真正退出。
 2. 擷取最終 Window 位置並 flush settings，再關閉 Settings Window。
-3. Window Closing 因退出旗標而不取消。
-4. 解除所有成功註冊的 hotkey並移除共用 HWND message hook。
+3. Window Closing 因退出旗標而不取消，並在 HWND 銷毀前解除所有成功註冊的 hotkey。
+4. 移除共用 HWND message hook。
 5. 停止 tray frame subscription，隱藏並 dispose NotifyIcon 與全部 icon 資源。
 6. 停止 fullscreen monitor、display-settings subscription、window controller、
    animation 與 metrics lifecycle。

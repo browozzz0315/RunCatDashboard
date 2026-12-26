@@ -164,6 +164,26 @@ public sealed class TrayAnimationCoordinatorTests
     }
 
     [Fact]
+    public void ResolvedThemeFailure_RetainsPreviousIconAndPublishesReadableDiagnostic()
+    {
+        var adapter = new FakeTrayIconAdapter();
+        var animation = new FakeRunCatAnimationController { FrameIndex = 5 };
+        var theme = new FakeThemeCoordinator(ResolvedTheme.Light);
+        using var coordinator = new TrayAnimationCoordinator(
+            adapter,
+            animation,
+            themeCoordinator: theme);
+        coordinator.Initialize();
+        adapter.ThemeFailure = new InvalidOperationException("theme failed");
+
+        theme.Publish(ResolvedTheme.Dark);
+
+        Assert.Equal(ResolvedTheme.Light, adapter.ResolvedTheme);
+        Assert.Equal(5, adapter.LastAnimatedFrame);
+        Assert.Equal("系統匣主題切換失敗，已保留先前系統匣圖示。", coordinator.LastError);
+    }
+
+    [Fact]
     public void Initialize_UsesCurrentResolvedThemeForInitialTrayIcon()
     {
         var adapter = new FakeTrayIconAdapter();
@@ -223,8 +243,17 @@ public sealed class TrayAnimationCoordinatorTests
         internal int AnimatedUpdateCount { get; private set; }
         internal bool IsStatic { get; set; }
         internal Exception? FrameFailure { get; set; }
+        internal Exception? ThemeFailure { get; set; }
 
-        public void SetResolvedTheme(ResolvedTheme theme) => ResolvedTheme = theme;
+        public void SetResolvedTheme(ResolvedTheme theme)
+        {
+            if (ThemeFailure is not null)
+            {
+                throw ThemeFailure;
+            }
+
+            ResolvedTheme = theme;
+        }
 
         public void SetAnimatedFrame(int frameIndex)
         {

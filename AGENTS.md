@@ -67,7 +67,7 @@ Rules:
 
 - Collapsed average CPU target: below 0.3%
 - Expanded average CPU target: below 0.8%
-- Stable working set target: below 100 MB
+- Stable private working set target (after warm-up): below 100 MB
 - No continuous disk writes while idle
 - No unbounded memory growth during long-running use
 - Avoid unnecessary continuous GPU rendering

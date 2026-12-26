@@ -14,6 +14,56 @@ namespace RunCatDashboard.Tests.Settings;
 
 public sealed class SettingsApplicationServiceTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ApplyDraft_AfterAsynchronousSaveContinuesOnCallingDispatcher(bool saveSucceeds)
+    {
+        using var ui = new DispatcherTestThread();
+        var saveGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var settings = new FakeSettingsService([])
+        {
+            SaveSucceeds = saveSucceeds,
+            SaveGate = saveGate
+        };
+        var hotKeys = new FakeHotKeyController([]);
+        var visibilityThreads = new List<int>();
+        int uiThread = ui.Invoke(() => Environment.CurrentManagedThreadId);
+        await using MainWindowViewModel mainViewModel = CreateMainViewModel();
+        var visibility = new WindowVisibilityCoordinator();
+        visibility.StateChanged += _ => visibilityThreads.Add(Environment.CurrentManagedThreadId);
+        var service = new SettingsApplicationService(
+            settings,
+            visibility,
+            new FakeInteractionAction(),
+            hotKeys,
+            mainViewModel,
+            new FakeRunAtLoginService(),
+            new WpfUiDispatcher(ui.Dispatcher));
+
+        Task apply = ui.Invoke(() => (Task)service.ApplyDraftAsync(
+            false,
+            OverlayInteractionMode.ClickThrough,
+            OverlayHotKeyGesture.Default with { Key = OverlayHotKeyKey.F9 },
+            OverlayHotKeyGesture.DashboardVisibilityDefault,
+            1000,
+            false));
+        await settings.SaveStarted.Task;
+        saveGate.SetResult();
+
+        if (saveSucceeds)
+        {
+            await apply;
+            Assert.Equal([uiThread], visibilityThreads);
+            Assert.Equal([uiThread], hotKeys.InteractionThreads);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<HotKeyConfigurationException>(() => apply);
+            Assert.Equal([uiThread, uiThread], hotKeys.InteractionThreads);
+        }
+    }
+
     [Fact]
     public async Task ApplyDraft_ThemePreferenceUsesSamePersistencePipelineAndAppliesOnce()
     {
@@ -1116,6 +1166,7 @@ public sealed class SettingsApplicationServiceTests
         internal Queue<GlobalHotKeyApplyResult> InteractionResults { get; } = [];
         internal Queue<GlobalHotKeyApplyResult> VisibilityResults { get; } = [];
         internal int InteractionApplyCount { get; private set; }
+        internal List<int> InteractionThreads { get; } = [];
         internal int VisibilityApplyCount { get; private set; }
         internal bool InteractionIsRegistered { get; set; } = true;
         internal bool VisibilityIsRegistered { get; set; } = true;
@@ -1142,6 +1193,7 @@ public sealed class SettingsApplicationServiceTests
         {
             operations.Add("apply-hotkey");
             InteractionApplyCount++;
+            InteractionThreads.Add(Environment.CurrentManagedThreadId);
             GlobalHotKeyApplyResult result = InteractionResults.TryDequeue(out var queued)
                 ? queued
                 : Result;

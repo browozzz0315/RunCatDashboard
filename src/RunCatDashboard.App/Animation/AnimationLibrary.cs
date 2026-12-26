@@ -92,18 +92,6 @@ internal sealed class SpriteSheetParser
         BitmapSource source = DecodePng(sourcePath);
         int width = source.PixelWidth;
         int height = source.PixelHeight;
-        if (width > MaximumSourceDimension || height > MaximumSourceDimension)
-        {
-            throw new AnimationValidationException(
-                $"來源圖片尺寸不可超過 {MaximumSourceDimension} x {MaximumSourceDimension} 像素。");
-        }
-
-        if ((long)width * height > MaximumDecodedPixelBudget)
-        {
-            throw new AnimationValidationException(
-                $"來源圖片解碼像素總量不可超過 {MaximumDecodedPixelBudget:N0}。");
-        }
-
         if (width % frameCount != 0)
         {
             throw new AnimationValidationException("來源圖片寬度必須可被幀數整除。");
@@ -136,6 +124,38 @@ internal sealed class SpriteSheetParser
             Array.AsReadOnly(frames));
     }
 
+    private static void ValidateSourceSize(uint width, uint height)
+    {
+        if (width > MaximumSourceDimension || height > MaximumSourceDimension)
+        {
+            throw new AnimationValidationException(
+                $"來源圖片尺寸不可超過 {MaximumSourceDimension} x {MaximumSourceDimension} 像素。");
+        }
+
+        if ((long)width * height > MaximumDecodedPixelBudget)
+        {
+            throw new AnimationValidationException(
+                $"來源圖片解碼像素總量不可超過 {MaximumDecodedPixelBudget:N0}。");
+        }
+    }
+
+    private static void ValidateHeaderSize(Stream stream)
+    {
+        // PNG signature, IHDR length and type, then big-endian width and height.
+        Span<byte> header = stackalloc byte[24];
+        stream.ReadExactly(header);
+        ReadOnlySpan<byte> signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        if (!header.StartsWith(signature) || !header[12..16].SequenceEqual("IHDR"u8))
+        {
+            throw new InvalidDataException("The file does not start with a PNG header.");
+        }
+
+        ValidateSourceSize(
+            System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(header[16..]),
+            System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(header[20..]));
+        stream.Position = 0;
+    }
+
     internal static BitmapSource DecodePng(string path)
     {
         try
@@ -147,6 +167,8 @@ internal sealed class SpriteSheetParser
                 FileShare.Read,
                 4096,
                 FileOptions.SequentialScan);
+            // Decoding allocates every pixel, so enforce the limits first.
+            ValidateHeaderSize(stream);
             var decoder = new PngBitmapDecoder(
                 stream,
                 BitmapCreateOptions.PreservePixelFormat,
